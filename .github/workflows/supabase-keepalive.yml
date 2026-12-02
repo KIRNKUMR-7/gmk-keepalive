@@ -1,0 +1,49 @@
+# Keeps the free Supabase project from pausing (it pauses after 7 days without activity).
+# Runs every 2 days, on every push, and by hand (Actions > Supabase keep-alive > Run workflow).
+#
+# The project URL and the PUBLISHABLE key below are public values (they are also inside the
+# phone app); the database only lets the shop login see data. Repository secrets named
+# SUPABASE_URL / SUPABASE_PUBLISHABLE_KEY override them if you ever change project.
+# NEVER put the sb_secret_... key here.
+name: Supabase keep-alive
+
+on:
+  schedule:
+    - cron: "30 3 */2 * *"      # 03:30 UTC (09:00 India) every 2nd day
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore: [last-ping.txt]
+
+permissions:
+  contents: write                # to save last-ping.txt (keeps GitHub from switching the schedule off)
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Call the database
+        env:
+          URL: ${{ secrets.SUPABASE_URL || 'https://odjmzkvsaaqzulrkokdf.supabase.co' }}
+          KEY: ${{ secrets.SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_urCaK-RsVQ1u2DmC0Ct4Vw_0ZBcRAVn' }}
+        run: |
+          for i in 1 2 3; do
+            code=$(curl -s -o out.txt -w "%{http_code}" -X POST "${URL%/}/rest/v1/rpc/gmk_ping" \
+              -H "apikey: $KEY" -H "Content-Type: application/json" -d '{}')
+            echo "try $i: HTTP $code  $(cat out.txt)"
+            if [ "$code" = "200" ]; then exit 0; fi
+            sleep 30
+          done
+          echo "Supabase did not answer - check the project in the Supabase dashboard"; exit 1
+
+      # GitHub turns off scheduled jobs in repositories with no commits for 60 days.
+      # A tiny commit every run keeps this job alive forever.
+      - uses: actions/checkout@v4
+      - name: Save last ping time
+        run: |
+          date -u +"%Y-%m-%d %H:%M UTC" > last-ping.txt
+          git config user.name  "keepalive-bot"
+          git config user.email "keepalive-bot@users.noreply.github.com"
+          git add last-ping.txt
+          git commit -m "keep-alive ping" || echo "nothing to commit"
+          git push
